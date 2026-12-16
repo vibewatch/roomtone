@@ -2,7 +2,7 @@
 
 The [original Roomtone application](https://github.com/madebysourasith-sudo/roomtone/), adapted to **Next.js 16.4.4**, **React 19.3.1** and **Three.js 0.187.0**, with rendering-performance optimizations rather than a visual redesign.
 
-**Live:** https://huangyingting.github.io/roomtone/
+**Live:** https://roomtone.genisisiq.com/
 
 ## Original models and settings
 
