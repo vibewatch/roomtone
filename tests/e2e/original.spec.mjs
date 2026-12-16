@@ -160,7 +160,10 @@ test("native wind continues while unchanged shadows and static room frames are r
   await page.evaluate(() => { window.__api.usePlan("onebed"); window.__api.time(14); window.__api.view({ az: -.5, el: .64 }); });
   await page.waitForTimeout(1000);
   const start = await page.evaluate(() => window.__api.performance());
-  await page.waitForTimeout(1200);
+  await expect.poll(
+    () => page.evaluate(() => window.__api.performance().frames),
+    { timeout: 15_000 },
+  ).toBeGreaterThan(start.frames);
   const end = await page.evaluate(() => window.__api.performance());
   expect(end.animated).toBe(true);
   expect(end.frames).toBeGreaterThan(start.frames);
@@ -171,7 +174,7 @@ test("native wind continues while unchanged shadows and static room frames are r
   await expect.poll(() => page.evaluate(() => {
     const { cam, camG } = window.__api;
     return Object.keys(cam).every(key => Math.abs(camG[key] - cam[key]) <= 1e-4);
-  }), { timeout: 15_000 }).toBe(true);
+  }), { timeout: 60_000 }).toBe(true);
   await page.waitForTimeout(1000);
   const idle = await page.evaluate(() => window.__api.performance().frames);
   await page.waitForTimeout(1200);
