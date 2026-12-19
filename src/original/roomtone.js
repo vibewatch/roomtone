@@ -1304,12 +1304,13 @@ function setFocus(id) {
     if (id && !focus) focusCam = { ...camG }; focus = id; applyFocusVis();
     if (id) Object.assign(camG, focusFrame()); else { Object.assign(camG, focusCam || CAM0); focusCam = null; }
     for (const p in cam) cam[p] = camG[p]; applyTime(state.t); refreshLeft(); render();
-    nativeAnimationStopped = true;
+    nativeAnimationStopped = !!id;
     nativeLoopUntil = 0;
-    animatedScene = false;
-    if (loopId) { cancelAnimationFrame(loopId); rafs.delete(loopId); loopId = 0; }
+    animatedScene = id ? false : visibleAnimation(scene);
+    if (id && loopId) { cancelAnimationFrame(loopId); rafs.delete(loopId); loopId = 0; }
     frame(performance.now());
     requestAnimationFrame(() => requestAnimationFrame(() => fade.classList.remove('on')));
+    if (!id) invalidate();
   }, 180);
 }
 function refreshRooms() { const box = $('#rooms'); box.innerHTML = ''; if (!state.started || preview) return; const cur = focus && P.rooms.find(r => r.id === focus), b = el('button', 'rc pick' + (cur ? ' on' : ''), `<span>${cur ? cur.def.n : 'Whole home'}</span>`), m = el('div', 'card'); m.id = 'rmenu'; b.setAttribute('aria-label', 'Show one room on its own');
