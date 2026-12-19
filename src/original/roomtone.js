@@ -1263,7 +1263,7 @@ toolsEl.append(
   ib('bOut', 'house', 'See the outside, roof on', () => { ensureStarted(); setOutside(!outside); }),
   ib('bHelp', 'help', 'Show the intro again', () => intro.start(true)));
 $('#bSnap').classList.add('on');
-let tAnim = null; function animTime(to, dur = 1.5) { tAnim = { a: state.t, b: to, t0: performance.now(), dur: dur * 1000 }; }
+let tAnim = null; function animTime(to, dur = 1.5) { tAnim = { a: state.t, b: to, t0: performance.now(), dur: dur * 1000 }; invalidate(); }
 // lighting scenes act on every lamp in the home; the time buttons move the sun
 const SCENES = [{ k: 'reading', n: 'Reading', g: 'radial-gradient(circle at 35% 30%,#ffe7c4,#f0a55e 70%)', br: .95, col: '#ffb877', tv: false, tip: 'Warm, bright lamps' },
   { k: 'work', n: 'Work', g: 'radial-gradient(circle at 35% 30%,#ffffff,#d5dae4 75%)', br: 1, col: '#f2f4ff', tv: false, tip: 'Cool, full light' },

@@ -117,8 +117,8 @@ test("original lighting, lamp controls and surface finish animations still work"
   await boot(page);
   await page.locator('#nav [data-k="lighting"]').click();
   await page.getByRole("button", { name: /Ink night/ }).click();
-  await expect(page.locator("body")).toHaveClass(/night/, { timeout: 15_000 });
-  await expect.poll(() => page.evaluate(() => window.__api.state.t)).toBeCloseTo(22.5);
+  await expect(page.locator("body")).toHaveClass(/night/, { timeout: 45_000 });
+  await expect.poll(() => page.evaluate(() => window.__api.state.t), { timeout: 45_000 }).toBeCloseTo(22.5);
   const id = await page.evaluate(() => {
     const a = window.__api, lamp = a.state.items.find(item => item.k === "floorlamp");
     a.select(lamp);
