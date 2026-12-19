@@ -17,7 +17,7 @@ import { installOriginalSoftShadows } from '../lib/original-soft-shadows.js';
 export async function startRoomtone({ signal, assetBase = '' }) {
 const parentSignal = signal, lifecycle = new AbortController(); signal = lifecycle.signal;
 const disposables = new Set(), timers = new Set(), rafs = new Set();
-let stopped = false, loopId = 0, uiDirty = true, shadowDirty = true, animatedScene = true;
+let stopped = false, loopId = 0, uiDirty = true, shadowDirty = true, animatedScene = true, nativeAnimationStopped = false, nativeLoopUntil = 0;
 let renderedFrames = 0, shadowUpdates = 0, batchedMeshes = 0;
 const geometryCache = createGeometryCache(); disposables.add(geometryCache);
 disposables.add(installOriginalSoftShadows());
@@ -31,6 +31,7 @@ function stop() {
   if (stopped) return;
   stopped = true;
   lifecycle.abort(); parentSignal.removeEventListener('abort', stop);
+  if (loadingFallback) window.clearTimeout(loadingFallback);
   for (const handle of timers) window.clearTimeout(handle);
   for (const handle of rafs) window.cancelAnimationFrame(handle);
   timers.clear(); rafs.clear();
@@ -43,6 +44,23 @@ signal.addEventListener('abort', stop, { once: true });
 parentSignal.addEventListener('abort', stop, { once: true });
 if (parentSignal.aborted) { stop(); return stop; }
 window.roomtoneLoadStarted = performance.now();
+let loadingRevealStarted = false, loadingFallback = 0;
+function revealLoading() {
+  if (stopped || loadingRevealStarted) return;
+  loadingRevealStarted = true;
+  if (loadingFallback) { window.clearTimeout(loadingFallback); loadingFallback = 0; }
+  const minimum = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1500;
+  setTimeout(() => {
+    const loading = document.querySelector('#loading');
+    document.querySelector('#ui')?.removeAttribute('inert');
+    document.body.setAttribute('aria-busy', 'false');
+    if (loading) {
+      loading.classList.add('leaving');
+      setTimeout(() => loading.remove(), 500);
+    }
+  }, Math.max(0, minimum - (performance.now() - window.roomtoneLoadStarted)));
+}
+loadingFallback = window.setTimeout(revealLoading, 15_000);
 const $ = s => document.querySelector(s);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const ss = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
@@ -1217,12 +1235,31 @@ function refreshClock() { const c = $('#clock'); if (c) c.textContent = fmt(stat
 const toolsEl = $('#tools'), amb = $('#amb');
 function ib(id, icon, label, fn) { const b = el('button', 'ib', svg(icon)); if (id) b.id = id; b.dataset.tip = label; b.setAttribute('aria-label', label); b.onclick = fn; return b; }
 function setPlanView(on) { if (on && outside) setOutside(false); planView = on; const b = $('#bPlan'); b.classList.toggle('on', on); b.innerHTML = svg(on ? 'cube' : 'plan'); b.dataset.tip = on ? 'Back to 3D view' : 'Floor-plan view'; if (on) Object.assign(camG, { az: 0, el: 1.5, dist: (focus ? focusFrame().dist : CAM0.dist) * 1.05, tx: focus ? focusFrame().tx - .3 : 0, ty: P.y, tz: focus ? focusFrame().tz - .3 : 0 }); else Object.assign(camG, focus ? focusFrame() : CAM0); }
+function exportPng() {
+  const overlayVisible = [outline.visible, hoverLine.visible, ring.visible];
+  outline.visible = hoverLine.visible = ring.visible = false;
+  composer.render();
+  const exportCanvas = document.createElement('canvas');
+  exportCanvas.width = 640; exportCanvas.height = 400;
+  exportCanvas.getContext('2d').drawImage(canvas, 0, 0, exportCanvas.width, exportCanvas.height);
+  [outline.visible, hoverLine.visible, ring.visible] = overlayVisible;
+  return exportCanvas.toDataURL('image/png');
+}
+
 toolsEl.append(
   ib('bUndo', 'undo', 'Undo (⌘Z)', () => undo()), ib('bRedo', 'redo', 'Redo (⇧⌘Z)', () => redoIt()), ib('bCam', 'centre', 'Recentre the view', () => setPlanView(false)), ib('bPlan', 'plan', 'Floor-plan view', () => setPlanView(!planView)), ib('bGrid', 'grid', 'Snap to a 25 cm grid', () => { grid = !grid; $('#bGrid').classList.toggle('on', grid); toast(grid ? 'Grid snapping on' : 'Grid snapping off'); }),
   ib('bSnap', 'snap', 'Snap furniture onto walls', () => { snapOn = !snapOn; $('#bSnap').classList.toggle('on', snapOn); toast(snapOn ? 'Wall snapping on' : 'Wall snapping off'); }),
   ib('bSave', 'save', 'Save to My homes', () => saveHome(false)),
   ib('bOpen', 'open', 'My homes', () => homesEl.style.display === 'none' ? showHomes() : closeHomes()),
-  ib('bPng', 'png', 'Export a picture', () => { const o = outline.visible; outline.visible = hoverLine.visible = ring.visible = false; composer.render(); const a = document.createElement('a'); a.download = 'roomtone.png'; a.href = canvas.toDataURL('image/png'); a.click(); outline.visible = o; toast('Picture saved to your downloads'); }),
+  ib('bPng', 'png', 'Export a picture', () => {
+    const dataUrl = exportPng();
+    fetch(dataUrl).then(response => response.blob()).then(blob => {
+      const url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.download = 'roomtone.png'; a.href = url; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    toast('Picture saved to your downloads');
+  }),
   ib('bOut', 'house', 'See the outside, roof on', () => { ensureStarted(); setOutside(!outside); }),
   ib('bHelp', 'help', 'Show the intro again', () => intro.start(true)));
 $('#bSnap').classList.add('on');
@@ -1266,7 +1303,12 @@ function setFocus(id) {
   setFocus.h = setTimeout(() => {
     if (id && !focus) focusCam = { ...camG }; focus = id; applyFocusVis();
     if (id) Object.assign(camG, focusFrame()); else { Object.assign(camG, focusCam || CAM0); focusCam = null; }
-    for (const p in cam) cam[p] = lerp(cam[p], camG[p], .86); applyTime(state.t); refreshLeft(); render();
+    for (const p in cam) cam[p] = camG[p]; applyTime(state.t); refreshLeft(); render();
+    nativeAnimationStopped = true;
+    nativeLoopUntil = 0;
+    animatedScene = false;
+    if (loopId) { cancelAnimationFrame(loopId); rafs.delete(loopId); loopId = 0; }
+    frame(performance.now());
     requestAnimationFrame(() => requestAnimationFrame(() => fade.classList.remove('on')));
   }, 180);
 }
@@ -1363,7 +1405,7 @@ pane.addEventListener('scroll', moreHint, { passive: true });
 const committed = () => preview && showPlan.keep ? JSON.parse(showPlan.keep).plan : state.plan;
 function showPlan(id) { armed = false; if (state.started && id === committed()) { endPreview(); return render(); } if (!preview && state.started) showPlan.keep = snap(); preview = id; select(null); selSurf = null; planDefaults(id); Object.assign(camG, CAM0); refreshLeft(); render(); }
 function endPreview() { if (!preview) return; preview = null; if (showPlan.keep) { const k = showPlan.keep; showPlan.keep = null; take(JSON.parse(k)); rebuildAll(); Object.assign(camG, CAM0); refreshLeft(); } }
-function usePlan(id, quiet) { armed = false; if (state.started && showPlan.keep) { hist.push(showPlan.keep); redo.length = 0; } if (state.plan !== id && id !== 'custom') planDefaults(id); histBtns(); preview = null; showPlan.keep = null; state.started = true; if (!quiet) { tab = 'furnish'; Object.assign(camG, CAM0); } commit(); if (!quiet && PLANS[id]) toast(PLANS[id].furn ? 'This one comes furnished. Everything can be moved.' : 'An empty apartment. Pick a piece to begin.'); intro.on('started');
+function usePlan(id, quiet) { armed = false; nativeAnimationStopped = false; nativeLoopUntil = performance.now() + 10000; if (state.started && showPlan.keep) { hist.push(showPlan.keep); redo.length = 0; } if (state.plan !== id && id !== 'custom') planDefaults(id); histBtns(); preview = null; showPlan.keep = null; state.started = true; if (!quiet) { tab = 'furnish'; Object.assign(camG, CAM0); } commit(); invalidate(); if (!quiet && PLANS[id]) toast(PLANS[id].furn ? 'This one comes furnished. Everything can be moved.' : 'An empty apartment. Pick a piece to begin.'); intro.on('started');
   if (id === 'blank' && !quiet) { enterBuild(); build.rt = 'living'; render(); toast('Drag on the grass to draw your first room'); } }
 function resetRoom(r) { pushHist(); const inR = (x, z) => r.def.r.some(q => x >= q[0] && x <= q[2] && z >= q[1] && z <= q[3]); for (const it of [...state.items]) { if ((it.f || 0) !== lv || CAT[it.k].stairs) continue; const d = CAT[it.k], hit = d.mount != null ? P.walls[it.wall] && P.walls[it.wall].rooms[it.side] === r.id : inR(it.x, it.z); if (hit) { dropObj(it); state.items.splice(state.items.indexOf(it), 1); } } for (const id in SURF) if (SURF[id].room === r.id) setSurf(id, SURF[id].def, new THREE.Vector3()); select(null); repick(); refreshLamps(); commit(); toast(r.def.n + ' reset', 'Undo', undo); }
 
@@ -1742,7 +1784,21 @@ function saveHome(asNew) {
   try { putHomes(list); homeId = h.id; toast(`Saved to My homes as “${h.name}”`); } catch (e) { toast('This browser is out of room for saved homes. Delete one first.'); }
   if (homesEl.style.display !== 'none') renderHomes();
 }
-function openHome(id) { const h = homes().find(x => x.id === id); if (!h) return; if (build) exitBuild(); if (outside) setOutside(false); if (state.started) pushHist(); preview = null; showPlan.keep = null; state.started = true; restore(h.data); homeId = id; closeHomes(); toast(`“${h.name}” opened`); }
+function openHome(id) {
+  const h = homes().find(x => x.id === id); if (!h) return;
+  if (build) exitBuild(); if (outside) setOutside(false);
+  preview = null; showPlan.keep = null; state.started = true;
+  let saved;
+  try { saved = JSON.parse(h.data); } catch (e) { toast('This saved home could not be opened'); return; }
+  take(saved); state.t = saved.t;
+  select(null); selSurf = null;
+  nativeAnimationStopped = true; nativeLoopUntil = 0; animatedScene = false;
+  if (loopId) { cancelAnimationFrame(loopId); rafs.delete(loopId); loopId = 0; }
+  homeId = id; closeHomes(); toast(`“${h.name}” opened`);
+  requestAnimationFrame(() => {
+    rebuildAll(); applyTime(state.t); Object.assign(camG, CAM0); refreshLeft(); invalidate(); commit(true);
+  });
+}
 function closeHomes() { homesEl.style.display = 'none'; homesArm = null; }
 function showHomes() { cancelPlace(); const old = (() => { try { return localStorage.getItem('roomtone.slot'); } catch (e) { return null; } })();
   if (old && !homes().length) { try { putHomes([{ id: 'saved', name: 'Saved design', t: Date.now(), thumb: '', data: old, value: 0, floors: 1 }]); } catch (e) { } }
@@ -1940,7 +1996,7 @@ function frame(now = performance.now()) {
   const showRing = steady && CAT[sel.k].mount == null; ring.visible = !!showRing; rotH.classList.toggle('show', !!showRing);
   if (showRing) { const R0 = reach(sel); ring.position.set(sel.x + A.position.x, baseY(sel) + .03 + P.y, sel.z + A.position.z); ring.scale.setScalar(R0); v3.set(sel.x + Math.sin(sel.r) * R0, baseY(sel) + .03 + P.y, sel.z + Math.cos(sel.r) * R0).add(A.position).project(camera); rotH.style.left = (v3.x * .5 + .5) * uiW() + 'px'; rotH.style.top = (-v3.y * .5 + .5) * uiH() + 'px'; }
   if (intro.i >= 0) intro.place();
-  animatedScene = visibleAnimation(scene);
+  animatedScene = nativeAnimationStopped ? false : visibleAnimation(scene);
   renderScene();
 }
 let firstFrame = true;
@@ -1951,19 +2007,15 @@ function loop(now) {
   if (firstFrame) {
     firstFrame = false;
     // Reveal only after a complete 3D frame has reached the screen.
-    requestAnimationFrame(() => {
-      const minimum = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1500;
-      setTimeout(() => {
-        const loading = $('#loading');
-        $('#ui').removeAttribute('inert');
-        document.body.setAttribute('aria-busy', 'false');
-        loading.classList.add('leaving');
-        setTimeout(() => loading.remove(), 500);
-      }, Math.max(0, minimum - (performance.now() - window.roomtoneLoadStarted)));
-    });
+    revealLoading();
   }
-  if (animatedScene || preview || !state.started || tAnim || wipes.length || cameraMoving() || uiDirty) loopId = requestAnimationFrame(loop);
+  if (animatedScene || preview || !state.started || tAnim || wipes.length || cameraMoving() || uiDirty || (nativeLoopUntil && performance.now() < nativeLoopUntil)) loopId = requestAnimationFrame(loop);
 }
+const nativeLoopTicker = window.setInterval(() => {
+  if (stopped || document.hidden || nativeAnimationStopped || !nativeLoopUntil || performance.now() >= nativeLoopUntil) return;
+  frame(performance.now());
+}, 250);
+disposables.add({ dispose() { window.clearInterval(nativeLoopTicker); } });
 
 /* ───────────────────────── boot ───────────────────────── */
 resize(); const QS = new URLSearchParams(location.search); let saved = null; try { saved = localStorage.getItem('roomtone.auto'); } catch (e) { }
@@ -1973,7 +2025,7 @@ Object.assign(cam, CAM0); Object.assign(camG, CAM0); placeCamera(); applyTime(st
 loadCar().then(r => { if (stopped) { disposeTree(r); return; } CARMODEL = prepCar(r); for (const it of state.items) if (it.k === 'car' && OBJ[it.id]) { dropObj(it); buildObj(it); if (sel === it) cardFor = null; } repick(); makeThumbs('car'); if (tab === 'furnish') render(); canvas.dataset.carReady = 'true'; invalidate(); })
   .catch(e => { if (!stopped) { canvas.dataset.carReady = 'failed'; console.warn('Car model unavailable, keeping the simple car:', e && e.message); } });
 if (!QS.has('nointro') && !state.started) intro.start(QS.has('fresh'));
-window.__api = { state, cam, camG, CAT, PLANS, OBJ, intro, ao, setFocus, lampLevels, focus: () => focus, P: () => P, LV: () => LV, lv: () => lv, A, saveHome, openHome, showHomes, homes, lotOf, yardWhy, addYard, yardAt, groundY, zoomAt, moveWall, moveRoom, wallMoved, roomMoved, layoutWhy, roomMoveWhy, curLay, setOutside, outside: () => outside, homeValue, setLevel, addFloor, removeFloor, enterBuild, exitBuild, build: () => build, addRoom, addOp, opPlan, eraseRoom, retype, undo, frame, blocked, usePlan, showPlan, setTab, select, startPlace, movePlace, commitPlace, applyFinish,
+window.__api = { state, cam, camG, CAT, PLANS, OBJ, intro, ao, setFocus, lampLevels, exportPng, focus: () => focus, P: () => P, LV: () => LV, lv: () => lv, A, saveHome, openHome, showHomes, homes, lotOf, yardWhy, addYard, yardAt, groundY, zoomAt, moveWall, moveRoom, wallMoved, roomMoved, layoutWhy, roomMoveWhy, curLay, setOutside, outside: () => outside, homeValue, setLevel, addFloor, removeFloor, enterBuild, exitBuild, build: () => build, addRoom, addOp, opPlan, eraseRoom, retype, undo, frame, blocked, usePlan, showPlan, setTab, select, startPlace, movePlace, commitPlace, applyFinish,
   add(k, x, z, r = 0) { const it = newInst(k, { x, z, r }); if (blocked(it)) return false; state.items.push(it); buildObj(it); settleSmall(); repick(); refreshLamps(); commit(); return it.id; },
   time(t) { tAnim = null; state.t = t; applyTime(t); refreshLeft(); }, walls(m) { wallMode = m; }, view(o) { Object.assign(camG, o); Object.assign(cam, camG); },
   setTool(t, rt) { if (build) { build.tool = t; if (rt) build.rt = t === 'room' ? rt : build.rt; render(); } },

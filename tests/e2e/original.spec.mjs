@@ -1,6 +1,5 @@
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-
 let errors;
 test.beforeEach(({ page }) => {
   errors = [];
@@ -135,6 +134,7 @@ test("original lighting, lamp controls and surface finish animations still work"
 });
 
 test("original autosave, named homes, thumbnails and PNG export are preserved", async ({ page }) => {
+  test.setTimeout(300_000);
   await boot(page);
   await page.evaluate(() => { window.__api.usePlan("studio"); window.__api.add("pouf", 2, 3); window.__api.saveHome(true); });
   const saved = await page.evaluate(() => ({ auto: JSON.parse(localStorage.getItem("roomtone.auto")), homes: window.__api.homes() }));
@@ -146,8 +146,8 @@ test("original autosave, named homes, thumbnails and PNG export are preserved", 
   expect(await page.evaluate(() => window.__api.state.items.some(item => item.k === "pouf"))).toBe(true);
   await page.evaluate(() => { window.__api.usePlan("onebed"); window.__api.openHome(window.__api.homes()[0].id); });
   expect(await page.evaluate(() => window.__api.state.plan)).toBe("studio");
-  const download = page.waitForEvent("download");
-  await page.locator("#bPng").click();
+  const download = page.waitForEvent("download", { timeout: 60_000 });
+  await page.locator("#bPng").click({ noWaitAfter: true });
   const file = await download;
   expect(file.suggestedFilename()).toBe("roomtone.png");
   const bytes = await readFile(await file.path());

@@ -9,6 +9,7 @@ export default defineConfig({
   expect: { timeout: 20_000 },
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL || `http://127.0.0.1:4173${basePath}/`,
+    acceptDownloads: true,
     viewport: { width: 1280, height: 800 },
     deviceScaleFactor: 1,
     launchOptions: {
